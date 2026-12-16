@@ -1,0 +1,171 @@
+# Full personal-agent-ai stack.
+# Startup order: databases + Ollama -> Java servers -> Angular client.
+# Each stage waits until the previous one is "healthy" (depends_on + healthcheck).
+#
+# Usage (from this folder):
+#   cp .env.example .env   # fill in passwords and JWT_SECRET
+#   docker compose up -d --build
+#
+# With an NVIDIA GPU for Ollama:
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml up -d --build
+
+name: personal-agent-ai
+
+services:
+
+  # ---------------------------------------------------------------- databases
+  mongodb:
+    image: mongo:8.0
+    restart: unless-stopped
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: ${MONGO_USER}
+      MONGO_INITDB_ROOT_PASSWORD: ${MONGO_PASSWORD}
+      MONGO_INITDB_DATABASE: ${MONGO_DB}
+    ports:
+      - "${MONGO_PORT:-27017}:27017"
+    volumes:
+      - mongo-data:/data/db
+      - mongo-config:/data/configdb
+    networks: [backend]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  postgres:
+    image: postgres:18
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      # Since Postgres 18 data lives in /var/lib/postgresql/<version>/docker
+      - postgres-data:/var/lib/postgresql
+    networks: [backend]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  ollama:
+    build:
+      context: ./docker/ollama
+    image: personal-agent-ai/ollama:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      OLLAMA_HOST: 0.0.0.0
+      MODEL: ${OLLAMA_MODEL}
+      EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL}
+    ports:
+      - "${OLLAMA_PORT:-11434}:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    networks: [backend]
+    healthcheck:
+      # healthy only once both models are pulled
+      test: ["CMD-SHELL", "ollama show \"$${MODEL}\" > /dev/null 2>&1 && ollama show \"$${EMBEDDING_MODEL}\" > /dev/null 2>&1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      # first start pulls the models, so allow plenty of time
+      start_period: 30m
+
+  # ------------------------------------------------------------- Java servers
+  agent-ai:
+    build:
+      context: ../agent-ai
+      dockerfile: ../build-docker-agent-ai/docker/agent-ai/Dockerfile
+    image: personal-agent-ai/agent-ai:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: 8081
+      DB_URL: mongodb://${MONGO_USER}:${MONGO_PASSWORD}@mongodb:27017/${MONGO_DB}?authSource=admin
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the .env file}
+      CLIENT_URL: ${CLIENT_URL}
+      OLLAMA_HOST: http://ollama:11434
+      OLLAMA_MODEL: ${OLLAMA_MODEL}
+      OLLAMA_EMBEDDINGMODEL: ${OLLAMA_EMBEDDING_MODEL}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
+    ports:
+      - "${AGENT_AI_PORT:-8081}:8081"
+    networks: [backend, frontend]
+    depends_on:
+      mongodb:
+        condition: service_healthy
+      ollama:
+        condition: service_healthy
+    healthcheck:
+      # no actuator in the project, so check that the port is listening
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8081' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  agent-ai-users:
+    build:
+      context: ../agent-ai-users
+      dockerfile: ../build-docker-agent-ai/docker/agent-ai-users/Dockerfile
+    image: personal-agent-ai/agent-ai-users:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    environment:
+      SERVER_PORT: 8082
+      DB_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      DB_USERNAME: ${POSTGRES_USER}
+      DB_PASSWORD: ${POSTGRES_PASSWORD}
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in the .env file}
+      CLIENT_URL: ${CLIENT_URL}
+      JAVA_OPTS: ${JAVA_OPTS:--XX:MaxRAMPercentage=75}
+    ports:
+      - "${AGENT_AI_USERS_PORT:-8082}:8082"
+    networks: [backend, frontend]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8082' || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  # ------------------------------------------------------------- Angular client
+  agent-ai-client:
+    build:
+      context: ../agent-ai-client
+      dockerfile: ../build-docker-agent-ai/docker/agent-ai-client/Dockerfile
+      additional_contexts:
+        nginxconf: ./docker/agent-ai-client
+    image: personal-agent-ai/agent-ai-client:${IMAGE_TAG:-latest}
+    restart: unless-stopped
+    ports:
+      - "${CLIENT_PORT:-4200}:80"
+    networks: [frontend]
+    depends_on:
+      agent-ai:
+        condition: service_healthy
+      agent-ai-users:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+
+networks:
+  backend:
+  frontend:
+
+volumes:
+  mongo-data:
+  mongo-config:
+  postgres-data:
+  ollama-data:
