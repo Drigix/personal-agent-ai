@@ -7,6 +7,7 @@ import lombok.RequiredArgsConstructor;
 import org.jspecify.annotations.NonNull;
 import org.springframework.stereotype.Repository;
 
+import java.util.List;
 import java.util.Optional;
 
 @Repository
@@ -14,6 +15,11 @@ import java.util.Optional;
 public class UserDataRepositoryImpl implements UserDataRepository {
 
     private final SpringDataUserDataRepository springDataUserDataRepository;
+
+    @Override
+    public List<UserData> findAll() {
+        return springDataUserDataRepository.findAll();
+    }
 
     @Override
     public Optional<UserData> findById(@NonNull Long id) {
@@ -33,5 +39,10 @@ public class UserDataRepositoryImpl implements UserDataRepository {
     @Override
     public UserData save(@NonNull UserData userData) {
         return springDataUserDataRepository.save(userData);
+    }
+
+    @Override
+    public void delete(@NonNull Long id) {
+        springDataUserDataRepository.deleteById(id);
     }
 }

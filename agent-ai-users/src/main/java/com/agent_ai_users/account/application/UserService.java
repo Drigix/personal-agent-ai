@@ -5,9 +5,11 @@ import com.agent_ai_users.account.domain.entities.UserData;
 import com.agent_ai_users.account.domain.repository.UserDataRepository;
 import lombok.NonNull;
 import lombok.RequiredArgsConstructor;
+import org.springframework.security.core.userdetails.UsernameNotFoundException;
 import org.springframework.stereotype.Service;
 import org.apache.coyote.BadRequestException;
 
+import java.util.List;
 import java.util.Optional;
 
 @Service
@@ -47,5 +49,25 @@ public class UserService implements UserIngestPort {
         }
         dbUserData.setUsername(user.getUsername());
         return userDataRepository.save(dbUserData);
+    }
+
+    public List<UserData> getAll() {
+        return userDataRepository.findAll();
+    }
+
+    public UserData getById(Long id) {
+        return userDataRepository.findById(id).orElseThrow(() -> new UsernameNotFoundException("User not found"));
+    }
+
+    public UserData create(UserData user) throws BadRequestException {
+        if (user == null || user.getUsername().isEmpty() || user.getEmail().isEmpty()) {
+            throw new BadRequestException();
+        }
+        user.setUserDataId(null);
+        return userDataRepository.save(user);
+    }
+
+    public void delete(Long id) {
+        userDataRepository.findById(id).ifPresent(u -> userDataRepository.delete(id));
     }
 }
