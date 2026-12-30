@@ -55,9 +55,12 @@ No application code was changed. Spring Boot reads environment variables
 - `OLLAMA_HOST=http://ollama:11434`, `OLLAMA_MODEL`, `OLLAMA_EMBEDDINGMODEL` → `ollama.*`
 - `CLIENT_URL` → `client.url` (CORS)
 
-The Angular client has `http://localhost:8081/api` and `http://localhost:8082/api`
-hardcoded (`src/app/config/server-connection.const.ts`). This works because ports
-8081/8082 are published on the host and the browser calls them directly.
+The Angular client uses relative API URLs (`/api`, see
+`src/app/config/server-connection.const.ts`). In this setup the client's nginx
+(`docker/agent-ai-client/nginx.conf`) proxies `/api/chatService` to `agent-ai:8081` and
+`/api/userAuthService`, `/api/userService` to `agent-ai-users:8082`, so the browser only talks
+to http://localhost:4200. For `ng serve` the same routing is done by `agent-ai-client/proxy.conf.json`.
+Ports 8081/8082 are still published for direct API access (Postman, debugging).
 
 ## Moving to Kubernetes
 
@@ -78,6 +81,6 @@ The setup is structured to map 1:1:
 Containers have no `container_name` and no host paths (everything uses named volumes),
 and Java runs as non-root with `MaxRAMPercentage` so it respects pod memory limits.
 
-Recommended next steps: add `spring-boot-starter-actuator` (better probes via
-`/actuator/health/readiness`) and switch the client API URLs to relative `/api/...`
-behind an nginx or Ingress reverse proxy, so the server ports no longer need to be published.
+Recommended next step: add `spring-boot-starter-actuator` (better probes via
+`/actuator/health/readiness`). The Kubernetes version of this setup lives in
+`../build-cluster-kubernetes-agent-ai`.

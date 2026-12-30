@@ -1,0 +1,60 @@
+# Single entry point for the whole stack, handled by the NGINX ingress controller (ingressClassName: nginx).
+# Everything is served from one host, so the browser never calls the backends cross-origin:
+#
+#   http://agent-ai.local/                      -> agent-ai-client:80   (Angular SPA)
+#   http://agent-ai.local/api/chatService/...   -> agent-ai:8081
+#   http://agent-ai.local/api/userAuthService/..-> agent-ai-users:8082
+#   http://agent-ai.local/api/userService/...   -> agent-ai-users:8082
+#
+# No path rewriting is needed - the controllers already use these prefixes (@RequestMapping).
+# Longest matching path wins, so "/" only catches what the API rules do not.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: agent-ai
+  annotations:
+    # --- kubernetes/ingress-nginx annotations
+    # Chat requests accept file uploads up to 8 MB (spring.servlet.multipart.max-file-size)
+    nginx.ingress.kubernetes.io/proxy-body-size: "10m"
+    # LLM answers on CPU can take a while (default timeout is 60s)
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "300"
+    # --- equivalents for the F5 NGINX Ingress Controller (nginx.org); ignored by ingress-nginx
+    nginx.org/client-max-body-size: "10m"
+    nginx.org/proxy-read-timeout: "300s"
+    nginx.org/proxy-send-timeout: "300s"
+spec:
+  ingressClassName: nginx
+  # TLS (e.g. with cert-manager): uncomment and create the "agent-ai-tls" Secret,
+  # then change CLIENT_URL in config/app.env to https://
+  # tls:
+  #   - hosts: [agent-ai.local]
+  #     secretName: agent-ai-tls
+  rules:
+    - host: agent-ai.local
+      http:
+        paths:
+          - path: /api/chatService
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-ai
+                port: { number: 8081 }
+          - path: /api/userAuthService
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-ai-users
+                port: { number: 8082 }
+          - path: /api/userService
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-ai-users
+                port: { number: 8082 }
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: agent-ai-client
+                port: { number: 80 }

@@ -1,0 +1,51 @@
+# Pulls the chat and embedding models into the Ollama server (stored on its PVC).
+# Replaces the entrypoint.sh from build-docker-agent-ai/docker/ollama.
+# The ollama CLI talks to the remote server via OLLAMA_HOST, so the models land in the server's volume.
+# Pulling is idempotent - an already present model is only verified.
+#
+# Job spec is immutable: the finished Job is removed after 10 minutes (ttlSecondsAfterFinished)
+# so the next "kubectl apply -k" can recreate it (e.g. after changing OLLAMA_MODEL).
+# To re-run it immediately: kubectl -n personal-agent-ai delete job ollama-model-pull && kubectl apply -k .
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ollama-model-pull
+  labels:
+    app.kubernetes.io/name: ollama-model-pull
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 600
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ollama-model-pull
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: pull
+          image: ollama/ollama:latest
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              echo "Waiting for ollama server at $OLLAMA_HOST..."
+              until ollama list > /dev/null 2>&1; do sleep 5; done
+              for m in "$OLLAMA_MODEL" "$OLLAMA_EMBEDDINGMODEL"; do
+                [ -z "$m" ] && continue
+                echo "Pulling model: $m"
+                ollama pull "$m"
+              done
+              echo "Models ready."
+          env:
+            - name: OLLAMA_HOST
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_HOST }
+            - name: OLLAMA_MODEL
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_MODEL }
+            - name: OLLAMA_EMBEDDINGMODEL
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_EMBEDDINGMODEL }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }

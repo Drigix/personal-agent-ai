@@ -1,0 +1,51 @@
+# Entry point: kubectl apply -k .   (or: kustomize build . | kubectl apply -f -)
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: personal-agent-ai
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: personal-agent-ai
+    includeSelectors: false
+
+resources:
+  - namespace.yaml
+  - databases/postgres.yaml
+  - databases/mongodb.yaml
+  - ollama/ollama.yaml
+  - ollama/model-pull-job.yaml
+  - apps/agent-ai.yaml
+  - apps/agent-ai-users.yaml
+  - apps/agent-ai-client.yaml
+  - ingress/ingress.yaml
+
+# Optional: GPU for Ollama (NVIDIA device plugin required)
+# components:
+#   - components/ollama-gpu
+
+# ConfigMaps/Secrets get a content hash suffix; references in workloads are rewritten
+# automatically, so a config change triggers a rolling restart of the pods using it.
+configMapGenerator:
+  - name: agent-ai-config
+    envs:
+      - config/app.env
+  - name: agent-ai-client-nginx
+    files:
+      - nginx.conf=config/nginx.conf
+
+secretGenerator:
+  - name: agent-ai-secrets
+    type: Opaque
+    envs:
+      - config/secrets.env # git-ignored; create it from config/secrets.env.example
+
+# Images built by build-docker-agent-ai. Set newName to your registry
+# (e.g. ghcr.io/<user>/agent-ai) and newTag to a concrete version instead of "latest".
+images:
+  - name: personal-agent-ai/agent-ai
+    newTag: latest
+  - name: personal-agent-ai/agent-ai-users
+    newTag: latest
+  - name: personal-agent-ai/agent-ai-client
+    newTag: latest

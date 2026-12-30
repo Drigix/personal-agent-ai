@@ -1,0 +1,7 @@
+# All resources of the stack live in a dedicated namespace.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: personal-agent-ai
+  labels:
+    app.kubernetes.io/part-of: personal-agent-ai

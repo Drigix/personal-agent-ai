@@ -1,0 +1,121 @@
+# agent-ai - Spring Boot chat server (port 8081), uses MongoDB and Ollama.
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-ai
+  labels:
+    app.kubernetes.io/name: agent-ai
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: agent-ai
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-ai
+  labels:
+    app.kubernetes.io/name: agent-ai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-ai
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-ai
+    spec:
+      initContainers:
+        - name: wait-for-mongodb
+          image: busybox:1.37
+          command:
+            [
+              "sh",
+              "-c",
+              "until nc -z mongodb 27017; do echo waiting for mongodb; sleep 3; done",
+            ]
+        - name: wait-for-ollama-models
+          # Waits until the model-pull Job has pulled both models (POST /api/show returns 200)
+          image: curlimages/curl:8.11.1
+          command: ["sh", "-c"]
+          args:
+            - |
+              for m in "$OLLAMA_MODEL" "$OLLAMA_EMBEDDINGMODEL"; do
+                until curl -sf -o /dev/null "$OLLAMA_HOST/api/show" -d "{\"model\":\"$m\"}"; do
+                  echo "waiting for ollama model $m"; sleep 10
+                done
+              done
+          env:
+            - name: OLLAMA_HOST
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_HOST }
+            - name: OLLAMA_MODEL
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_MODEL }
+            - name: OLLAMA_EMBEDDINGMODEL
+              valueFrom:
+                configMapKeyRef:
+                  { name: agent-ai-config, key: OLLAMA_EMBEDDINGMODEL }
+      containers:
+        - name: agent-ai
+          image: personal-agent-ai/agent-ai:latest # overridden by "images" in kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8081
+          env:
+            - name: SERVER_PORT
+              value: "8081"
+            - name: MONGO_USER
+              valueFrom:
+                secretKeyRef: { name: agent-ai-secrets, key: MONGO_USER }
+            - name: MONGO_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: agent-ai-secrets, key: MONGO_PASSWORD }
+            - name: MONGO_DB
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: MONGO_DB }
+            - name: DB_URL
+              value: "mongodb://$(MONGO_USER):$(MONGO_PASSWORD)@mongodb:27017/$(MONGO_DB)?authSource=admin"
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: { name: agent-ai-secrets, key: JWT_SECRET }
+            - name: CLIENT_URL
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: CLIENT_URL }
+            - name: OLLAMA_HOST
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_HOST }
+            - name: OLLAMA_MODEL
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: OLLAMA_MODEL }
+            - name: OLLAMA_EMBEDDINGMODEL
+              valueFrom:
+                configMapKeyRef:
+                  { name: agent-ai-config, key: OLLAMA_EMBEDDINGMODEL }
+            - name: JAVA_OPTS
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: JAVA_OPTS }
+          # No spring-boot-actuator in the project yet, so the probes only check the port.
+          # With actuator switch to httpGet /actuator/health/readiness and /actuator/health/liveness.
+          startupProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+            failureThreshold: 36 # up to 3 minutes for Spring Boot to start
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi } # JAVA_OPTS MaxRAMPercentage=75 sizes the heap from this limit
+          securityContext:
+            allowPrivilegeEscalation: false

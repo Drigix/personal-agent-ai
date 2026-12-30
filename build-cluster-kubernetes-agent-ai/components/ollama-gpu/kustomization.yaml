@@ -1,0 +1,13 @@
+# Optional GPU support for Ollama (equivalent of docker-compose.gpu.yml).
+# Requires the NVIDIA device plugin / GPU operator in the cluster.
+# Enable by uncommenting "components" in the root kustomization.yaml.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: StatefulSet
+      name: ollama
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/resources/limits/nvidia.com~1gpu
+        value: 1

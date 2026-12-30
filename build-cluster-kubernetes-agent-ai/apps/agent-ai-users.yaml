@@ -1,0 +1,82 @@
+# agent-ai-users - Spring Boot users/auth server (port 8082), uses PostgreSQL.
+apiVersion: v1
+kind: Service
+metadata:
+  name: agent-ai-users
+  labels:
+    app.kubernetes.io/name: agent-ai-users
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: agent-ai-users
+  ports:
+    - name: http
+      port: 8082
+      targetPort: http
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: agent-ai-users
+  labels:
+    app.kubernetes.io/name: agent-ai-users
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: agent-ai-users
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: agent-ai-users
+    spec:
+      initContainers:
+        - name: wait-for-postgres
+          image: busybox:1.37
+          command: ["sh", "-c", "until nc -z postgres 5432; do echo waiting for postgres; sleep 3; done"]
+      containers:
+        - name: agent-ai-users
+          image: personal-agent-ai/agent-ai-users:latest   # overridden by "images" in kustomization.yaml
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8082
+          env:
+            - name: SERVER_PORT
+              value: "8082"
+            - name: POSTGRES_DB
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: POSTGRES_DB }
+            - name: DB_URL
+              value: "jdbc:postgresql://postgres:5432/$(POSTGRES_DB)"
+            - name: DB_USERNAME
+              valueFrom:
+                secretKeyRef: { name: agent-ai-secrets, key: POSTGRES_USER }
+            - name: DB_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: agent-ai-secrets, key: POSTGRES_PASSWORD }
+            - name: JWT_SECRET
+              valueFrom:
+                secretKeyRef: { name: agent-ai-secrets, key: JWT_SECRET }
+            - name: CLIENT_URL
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: CLIENT_URL }
+            - name: JAVA_OPTS
+              valueFrom:
+                configMapKeyRef: { name: agent-ai-config, key: JAVA_OPTS }
+          startupProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket: { port: http }
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: { cpu: 250m, memory: 512Mi }
+            limits: { memory: 1Gi }
+          securityContext:
+            allowPrivilegeEscalation: false
